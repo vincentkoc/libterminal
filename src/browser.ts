@@ -150,42 +150,48 @@ export async function createGhosttyTerminal(
   }
 }
 
-function shareFitAddonDisposal(addon: GhosttyFitAddon): boolean {
-  // Ghostty retains the exact addon. Both owners may call its disposer during teardown.
-  const own = Object.getOwnPropertyDescriptor(addon, "dispose");
-  if (!own && !Object.isExtensible(addon)) {
-    return false;
-  }
-  let descriptor = own;
-  for (
-    let proto = Object.getPrototypeOf(addon);
-    !descriptor && proto;
-    proto = Object.getPrototypeOf(proto)
-  ) {
-    descriptor = Object.getOwnPropertyDescriptor(proto, "dispose");
-  }
-  if (typeof descriptor?.value !== "function") {
-    return false;
-  }
-  const dispose = descriptor.value as () => void;
-  let released = false;
-  return Reflect.defineProperty(addon, "dispose", {
-    configurable: own?.configurable ?? true,
-    enumerable: own?.enumerable ?? false,
-    writable: own?.writable ?? true,
-    value() {
+function shareFitAddonDisposal(
+  addon: GhosttyFitAddon,
+  previous?: () => void,
+): (() => void) | undefined {
+  // Preserve the instance and the disposer a host would obtain through ordinary lookup.
+  try {
+    const own = Object.getOwnPropertyDescriptor(addon, "dispose");
+    if (previous && own?.value === previous) {
+      return previous;
+    }
+    if ((own && !("value" in own)) || (!own && !Object.isExtensible(addon))) {
+      return undefined;
+    }
+    const dispose = addon.dispose.bind(addon);
+    let released = false;
+    const release = () => {
       if (!released) {
         released = true;
-        Reflect.apply(dispose, addon, []);
+        dispose();
       }
-    },
-  });
+    };
+    if (
+      Reflect.defineProperty(addon, "dispose", {
+        configurable: own?.configurable ?? true,
+        enumerable: own?.enumerable ?? false,
+        writable: own?.writable ?? true,
+        value: release,
+      })
+    ) {
+      return release;
+    }
+  } catch {
+    // A host can reject reflection while still allowing direct disposal.
+  }
+  return undefined;
 }
 
 class BrowserTerminalController implements GhosttyTerminalController {
   readonly terminal: Terminal;
   private readonly fitAddon: GhosttyFitAddon;
-  private ownsFitAddon = true;
+  private fitAddonOwner: "controller" | "terminal" = "controller";
+  private fitAddonGuard?: () => void;
   private readonly options: CreateGhosttyTerminalOptions;
   private inputSubscription?: IDisposable;
   private resizeSubscription?: IDisposable;
@@ -207,9 +213,9 @@ class BrowserTerminalController implements GhosttyTerminalController {
   }
 
   loadFitAddon(owner: "terminal" | "controller"): void {
-    const shared = shareFitAddonDisposal(this.fitAddon);
+    this.fitAddonGuard = shareFitAddonDisposal(this.fitAddon);
     this.terminal.loadAddon(this.fitAddon);
-    this.ownsFitAddon = shared || owner === "controller";
+    this.fitAddonOwner = owner;
   }
 
   get readOnly(): boolean {
@@ -317,7 +323,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
       abortSubscription,
       this.inputSubscription,
       this.resizeSubscription,
-      this.ownsFitAddon ? this.fitAddon : undefined,
+      { dispose: () => this.disposeFitAddon() },
       this.terminal,
     ]) {
       try {
@@ -328,6 +334,16 @@ class BrowserTerminalController implements GhosttyTerminalController {
     }
     if (firstFailure) {
       throw firstFailure.error;
+    }
+  }
+
+  private disposeFitAddon(): void {
+    // Activation or a listener disposer may have replaced the method since loadAddon.
+    const release = shareFitAddonDisposal(this.fitAddon, this.fitAddonGuard);
+    if (release) {
+      release();
+    } else if (this.fitAddonOwner === "controller") {
+      this.fitAddon.dispose();
     }
   }
 

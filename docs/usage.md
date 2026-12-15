@@ -84,7 +84,7 @@ async function showOutput(
 
 The renderer passes the constructed fit addon directly to `Terminal.loadAddon`.
 The controller and terminal share one disposal call when the addon has a
-replaceable disposer. For a frozen addon or a disposer exposed by a getter,
+replaceable disposer. For an addon whose disposer cannot be replaced,
 set `fitAddonOwner: "terminal"` on the creation options if the terminal owns
 the addon after a successful load. The default is `"controller"`. If loading
 throws, the controller still owns the addon.

@@ -117,7 +117,7 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
-  it.each(["duplicate", "first"])(
+  it.each(["duplicate", "first", "activate", "proxy"])(
     "continues Ghostty teardown after a %s addon disposal error",
     async (fault) => {
       const ghostty = await import("ghostty-web");
@@ -133,9 +133,36 @@ describe("createGhosttyTerminal", () => {
         }
       }
       class FitAddon extends ghostty.FitAddon {
+        #disposed = false;
+        constructor() {
+          super();
+          if (fault === "proxy") {
+            return new Proxy(this, {
+              get(target, key, receiver) {
+                return key === "dispose"
+                  ? target.dispose.bind(target)
+                  : Reflect.get(target, key, receiver);
+              },
+            });
+          }
+          return this;
+        }
+        activate(target: InstanceType<typeof ghostty.Terminal>) {
+          super.activate(target);
+          if (fault === "activate") {
+            this.dispose = () => {
+              released.push("addon");
+              if (released.length > 1) {
+                throw new Error("replacement disposed twice");
+              }
+            };
+          }
+        }
         dispose() {
+          const duplicate = this.#disposed;
+          this.#disposed = true;
           released.push("addon");
-          if (fault === "first" || released.length > 1) {
+          if (fault === "first" || duplicate) {
             throw new Error("addon disposed twice");
           }
           super.dispose();
