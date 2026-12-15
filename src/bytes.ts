@@ -122,12 +122,10 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
 
 export function getArrayBufferReader(value: unknown): (() => Promise<ArrayBuffer>) | undefined {
   if (value === null || typeof value !== "object" || !("arrayBuffer" in value)) {
-    return;
+    return undefined;
   }
   const read = value.arrayBuffer;
-  if (typeof read === "function") {
-    return () => Reflect.apply(read, value, []);
-  }
+  return typeof read === "function" ? () => Reflect.apply(read, value, []) : undefined;
 }
 
 export function concatenateBytes(chunks: readonly Uint8Array[], byteLength: number): Uint8Array {
