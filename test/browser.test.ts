@@ -117,6 +117,35 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it("lets an owning terminal read an inherited disposer after activation", async () => {
+    const early = vi.fn();
+    const active = vi.fn();
+    let activated = false;
+    class FitAddon extends TestGhosttyFitAddon {}
+    Object.defineProperty(FitAddon.prototype, "dispose", {
+      get: () => (activated ? active : early),
+    });
+    let installed: TestGhosttyFitAddon | undefined;
+    class Terminal extends TestGhosttyTerminal {
+      loadAddon(addon?: TestGhosttyFitAddon) {
+        activated = true;
+        installed = addon;
+      }
+      dispose() {
+        installed?.dispose();
+      }
+    }
+    const controller = await createGhosttyTerminal({
+      parent: {} as HTMLElement,
+      runtime: { ghostty: {}, Terminal, FitAddon } as never,
+      autoFit: false,
+      fitAddonOwner: "terminal",
+    });
+    controller.dispose();
+    expect(early).not.toHaveBeenCalled();
+    expect(active).toHaveBeenCalledOnce();
+  });
+
   it.each(["duplicate", "first", "activate", "proxy"])(
     "continues Ghostty teardown after a %s addon disposal error",
     async (fault) => {

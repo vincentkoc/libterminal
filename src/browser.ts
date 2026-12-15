@@ -160,7 +160,20 @@ function shareFitAddonDisposal(
     if (previous && own?.value === previous) {
       return previous;
     }
-    if ((own && !("value" in own)) || (!own && !Object.isExtensible(addon))) {
+    if (!own && !Object.isExtensible(addon)) {
+      return undefined;
+    }
+    let descriptor = own;
+    let prototype: object | null = addon;
+    const seen = new Set<object>();
+    while (!descriptor && prototype && !seen.has(prototype)) {
+      seen.add(prototype);
+      prototype = Reflect.getPrototypeOf(prototype);
+      if (prototype) {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, "dispose");
+      }
+    }
+    if (!descriptor || !("value" in descriptor)) {
       return undefined;
     }
     const dispose = addon.dispose.bind(addon);
