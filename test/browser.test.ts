@@ -78,6 +78,44 @@ describe("createGhosttyTerminal", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it.each(["terminal", "controller"] as const)(
+    "preserves a frozen addon and hands disposal to its %s owner",
+    async (owner) => {
+      const constructed = new WeakSet<object>();
+      const released = vi.fn();
+      let installed: { dispose(): void } | undefined;
+      class FitAddon extends TestGhosttyFitAddon {
+        constructor() {
+          super();
+          constructed.add(this);
+          Object.defineProperty(this, "dispose", { value: released });
+          Object.freeze(this);
+        }
+      }
+      class Terminal extends TestGhosttyTerminal {
+        loadAddon(addon?: { dispose(): void }) {
+          if (!addon || !constructed.has(addon)) {
+            throw new Error("unexpected addon identity");
+          }
+          installed = addon;
+        }
+        dispose() {
+          if (owner === "terminal") {
+            installed?.dispose();
+          }
+        }
+      }
+      const controller = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        autoFit: false,
+        runtime: { ghostty: {}, Terminal, FitAddon, fitAddonOwner: owner } as never,
+      });
+      controller.dispose();
+      controller.dispose();
+      expect(released).toHaveBeenCalledOnce();
+    },
+  );
+
   it("releases an addon once when Ghostty also disposes loaded addons", async () => {
     const ghostty = await import("ghostty-web");
     const failure = new Error("open failed");
@@ -103,7 +141,7 @@ describe("createGhosttyTerminal", () => {
     await expect(
       createGhosttyTerminal({
         parent: {} as HTMLElement,
-        runtime: { ghostty: {} as never, Terminal, FitAddon },
+        runtime: { ghostty: {} as never, Terminal, FitAddon, fitAddonOwner: "terminal" },
       }),
     ).rejects.toMatchObject({ cause: failure });
     expect(released).toEqual(["addon", "terminal"]);

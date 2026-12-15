@@ -82,6 +82,13 @@ async function showOutput(
 }
 ```
 
+The renderer passes the constructed fit addon directly to `Terminal.loadAddon`.
+Runtimes returned by `loadGhosttyRuntime` use Ghostty's terminal-owned addon
+lifecycle. When supplying a runtime yourself, set `fitAddonOwner: "terminal"`
+if its terminal disposes the addon after a successful load. Injected runtimes
+that leave addon disposal to the controller can omit this field or set it to
+`"controller"`. If loading throws, the controller still owns the addon.
+
 Aborting an attached stream stops buffered output as well as future reads.
 Cancellation also stops waiting for source cleanup. Cleanup failures never replace
 an existing read or terminal-write failure, and abort-only cleanup errors are ignored.

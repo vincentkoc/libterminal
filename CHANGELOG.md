@@ -6,6 +6,8 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 ### Fixed
 
+- Preserve fit addon identity during renderer setup and allow injected runtimes to declare who disposes a successfully loaded addon.
+
 - Release the fit addon and terminal when loading the addon or opening the renderer fails.
 
 - Remove the renderer abort listener from its original signal and release renderer handles even if listener removal fails.

@@ -2,7 +2,6 @@ import type {
   FitAddon as GhosttyFitAddon,
   Ghostty,
   IDisposable,
-  ITerminalAddon,
   ITerminalOptions,
   Terminal,
 } from "ghostty-web";
@@ -29,6 +28,8 @@ export type GhosttyRuntime = {
   ghostty: Ghostty;
   Terminal: typeof import("ghostty-web").Terminal;
   FitAddon: typeof import("ghostty-web").FitAddon;
+  /** Disposal owner after loadAddon succeeds. Injected runtimes default to the controller. */
+  fitAddonOwner?: "controller" | "terminal";
 };
 
 export type GhosttyRuntimeOptions = {
@@ -119,7 +120,7 @@ export async function createGhosttyTerminal(
     });
     const fitAddon = new runtime.FitAddon();
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
-    terminal.loadAddon(controller.addon);
+    controller.loadFitAddon(runtime.fitAddonOwner ?? "controller");
     terminal.open(options.parent);
     controller.start();
     throwIfAborted(options.signal);
@@ -152,7 +153,7 @@ export async function createGhosttyTerminal(
 class BrowserTerminalController implements GhosttyTerminalController {
   readonly terminal: Terminal;
   private readonly fitAddon: GhosttyFitAddon;
-  readonly addon: ITerminalAddon;
+  private ownsFitAddon = true;
   private readonly options: CreateGhosttyTerminalOptions;
   private inputSubscription?: IDisposable;
   private resizeSubscription?: IDisposable;
@@ -169,18 +170,13 @@ class BrowserTerminalController implements GhosttyTerminalController {
   ) {
     this.terminal = terminal;
     this.fitAddon = fitAddon;
-    let released = false;
-    this.addon = {
-      activate: (target) => fitAddon.activate(target),
-      dispose: () => {
-        if (!released) {
-          released = true;
-          fitAddon.dispose();
-        }
-      },
-    };
     this.currentReadOnly = readOnly;
     this.options = options;
+  }
+
+  loadFitAddon(owner: "terminal" | "controller"): void {
+    this.terminal.loadAddon(this.fitAddon);
+    this.ownsFitAddon = owner === "controller";
   }
 
   get readOnly(): boolean {
@@ -288,7 +284,7 @@ class BrowserTerminalController implements GhosttyTerminalController {
       abortSubscription,
       this.inputSubscription,
       this.resizeSubscription,
-      this.addon,
+      this.ownsFitAddon ? this.fitAddon : undefined,
       this.terminal,
     ]) {
       try {
@@ -315,7 +311,7 @@ async function loadRuntimeFromModule(
 ): Promise<GhosttyRuntime> {
   try {
     const ghostty = await module.Ghostty.load(wasmUrl);
-    return { ghostty, Terminal: module.Terminal, FitAddon: module.FitAddon };
+    return { ghostty, Terminal: module.Terminal, FitAddon: module.FitAddon, fitAddonOwner: "terminal" };
   } catch (cause) {
     throw new LibterminalError("ghostty_unavailable", "failed to load Ghostty WASM", { cause });
   }
