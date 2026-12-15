@@ -146,6 +146,55 @@ describe("createGhosttyTerminal", () => {
     expect(active).toHaveBeenCalledOnce();
   });
 
+  it.each(["captured", "external"])(
+    "shares the activated disposer after %s terminal cleanup",
+    async (mode) => {
+      const openFailure = new Error("open failed");
+      const addon = vi.fn();
+      const terminal = vi.fn();
+      let release: (() => void) | undefined;
+      class FitAddon extends TestGhosttyFitAddon {
+        activate() {
+          this.dispose = () => {
+            addon();
+            if (addon.mock.calls.length > 1) {
+              throw new Error("duplicate release");
+            }
+          };
+        }
+      }
+      class Terminal extends TestGhosttyTerminal {
+        loadAddon(fit?: FitAddon) {
+          fit?.activate();
+          release = fit?.dispose.bind(fit);
+        }
+        open() {
+          if (mode === "captured") {
+            throw openFailure;
+          }
+        }
+        dispose() {
+          release?.();
+          terminal();
+        }
+      }
+      const creating = createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+        autoFit: false,
+      });
+      if (mode === "captured") {
+        await expect(creating).rejects.toMatchObject({ cause: openFailure });
+      } else {
+        const controller = await creating;
+        controller.terminal.dispose();
+        controller.dispose();
+      }
+      expect(addon).toHaveBeenCalledOnce();
+      expect(terminal).toHaveBeenCalled();
+    },
+  );
+
   it.each(["duplicate", "first", "activate", "proxy"])(
     "continues Ghostty teardown after a %s addon disposal error",
     async (fault) => {
