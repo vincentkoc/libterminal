@@ -195,6 +195,47 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it.each(["replace", "decorate"])(
+    "honors a disposer captured before observeResize can %s it",
+    async (mode) => {
+      const cleanup: string[] = [];
+      let saved: (() => void) | undefined;
+      class FitAddon extends TestGhosttyFitAddon {
+        dispose() {
+          cleanup.push("initial");
+        }
+        observeResize() {
+          const prior = Reflect.get(this, "dispose");
+          const final = () => {
+            cleanup.push("final");
+            if (mode === "decorate") {
+              Reflect.apply(prior, this, []);
+            }
+          };
+          Object.defineProperty(final, "bind", { value: null });
+          this.dispose = final;
+        }
+      }
+      class Terminal extends TestGhosttyTerminal {
+        loadAddon(fit?: FitAddon) {
+          saved = fit?.dispose.bind(fit);
+        }
+        dispose() {
+          saved?.();
+          cleanup.push("terminal");
+        }
+      }
+      const controller = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+      });
+      controller.dispose();
+      expect(cleanup).toEqual(
+        mode === "decorate" ? ["final", "initial", "terminal"] : ["final", "terminal"],
+      );
+    },
+  );
+
   it.each(["duplicate", "first", "activate", "proxy"])(
     "continues Ghostty teardown after a %s addon disposal error",
     async (fault) => {

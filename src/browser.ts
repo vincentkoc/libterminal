@@ -179,15 +179,41 @@ function shareFitAddonDisposal(addon: GhosttyFitAddon): boolean {
     if (!descriptor || !("value" in descriptor) || !descriptor.writable) {
       return false;
     }
-    let release = onceDisposer(addon.dispose.bind(addon));
-    // activate() may assign its cleanup before the terminal captures the method.
+    let released = false;
+    let generation = 0;
+    let running: number | undefined;
+    let releaseCurrent: () => void;
+    const capture = (method: () => void, receiver: GhosttyFitAddon) => {
+      const version = ++generation;
+      const invoke = onceDisposer(() => {
+        const previous = running;
+        running = version;
+        try {
+          Reflect.apply(method, receiver, []);
+        } finally {
+          running = previous;
+        }
+      });
+      releaseCurrent = invoke;
+      return () => {
+        if (!released) {
+          released = true;
+          releaseCurrent();
+        } else if (running !== undefined && version < running) {
+          // A decorator may delegate to the earlier disposer it captured.
+          invoke();
+        }
+      };
+    };
+    let release = capture(Reflect.get(addon, "dispose"), addon);
+    // A terminal may retain a callable before the addon installs its final cleanup.
     return Reflect.defineProperty(addon, "dispose", {
       configurable: true,
       enumerable: own?.enumerable ?? false,
       get: () => release,
       set(this: GhosttyFitAddon, replacement: () => void) {
         if (replacement !== release) {
-          release = onceDisposer(replacement.bind(this));
+          release = capture(replacement, this);
         }
       },
     });
