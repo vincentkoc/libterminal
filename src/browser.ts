@@ -311,7 +311,12 @@ async function loadRuntimeFromModule(
 ): Promise<GhosttyRuntime> {
   try {
     const ghostty = await module.Ghostty.load(wasmUrl);
-    return { ghostty, Terminal: module.Terminal, FitAddon: module.FitAddon, fitAddonOwner: "terminal" };
+    return {
+      ghostty,
+      Terminal: module.Terminal,
+      FitAddon: module.FitAddon,
+      fitAddonOwner: "terminal",
+    };
   } catch (cause) {
     throw new LibterminalError("ghostty_unavailable", "failed to load Ghostty WASM", { cause });
   }
