@@ -28,8 +28,6 @@ export type GhosttyRuntime = {
   ghostty: Ghostty;
   Terminal: typeof import("ghostty-web").Terminal;
   FitAddon: typeof import("ghostty-web").FitAddon;
-  /** Disposal owner after loadAddon succeeds. Injected runtimes default to the controller. */
-  fitAddonOwner?: "controller" | "terminal";
 };
 
 export type GhosttyRuntimeOptions = {
@@ -47,6 +45,8 @@ export type CreateGhosttyTerminalOptions = {
   parent: HTMLElement;
   runtime?: GhosttyRuntime;
   runtimeOptions?: GhosttyRuntimeOptions;
+  /** Owner after successful load when the addon exposes a non-replaceable disposer. */
+  fitAddonOwner?: "controller" | "terminal";
   terminalOptions?: Omit<ITerminalOptions, "disableStdin" | "ghostty">;
   size?: TerminalSize;
   readOnly?: boolean;
@@ -120,7 +120,7 @@ export async function createGhosttyTerminal(
     });
     const fitAddon = new runtime.FitAddon();
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
-    controller.loadFitAddon(runtime.fitAddonOwner ?? "controller");
+    controller.loadFitAddon(options.fitAddonOwner ?? "controller");
     terminal.open(options.parent);
     controller.start();
     throwIfAborted(options.signal);
@@ -150,6 +150,38 @@ export async function createGhosttyTerminal(
   }
 }
 
+function shareFitAddonDisposal(addon: GhosttyFitAddon): boolean {
+  // Ghostty retains the exact addon. Both owners may call its disposer during teardown.
+  const own = Object.getOwnPropertyDescriptor(addon, "dispose");
+  if (!own && !Object.isExtensible(addon)) {
+    return false;
+  }
+  let descriptor = own;
+  for (
+    let proto = Object.getPrototypeOf(addon);
+    !descriptor && proto;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    descriptor = Object.getOwnPropertyDescriptor(proto, "dispose");
+  }
+  if (typeof descriptor?.value !== "function") {
+    return false;
+  }
+  const dispose = descriptor.value as () => void;
+  let released = false;
+  return Reflect.defineProperty(addon, "dispose", {
+    configurable: own?.configurable ?? true,
+    enumerable: own?.enumerable ?? false,
+    writable: own?.writable ?? true,
+    value() {
+      if (!released) {
+        released = true;
+        Reflect.apply(dispose, addon, []);
+      }
+    },
+  });
+}
+
 class BrowserTerminalController implements GhosttyTerminalController {
   readonly terminal: Terminal;
   private readonly fitAddon: GhosttyFitAddon;
@@ -175,8 +207,9 @@ class BrowserTerminalController implements GhosttyTerminalController {
   }
 
   loadFitAddon(owner: "terminal" | "controller"): void {
+    const shared = shareFitAddonDisposal(this.fitAddon);
     this.terminal.loadAddon(this.fitAddon);
-    this.ownsFitAddon = owner === "controller";
+    this.ownsFitAddon = shared || owner === "controller";
   }
 
   get readOnly(): boolean {
@@ -311,12 +344,7 @@ async function loadRuntimeFromModule(
 ): Promise<GhosttyRuntime> {
   try {
     const ghostty = await module.Ghostty.load(wasmUrl);
-    return {
-      ghostty,
-      Terminal: module.Terminal,
-      FitAddon: module.FitAddon,
-      fitAddonOwner: "terminal",
-    };
+    return { ghostty, Terminal: module.Terminal, FitAddon: module.FitAddon };
   } catch (cause) {
     throw new LibterminalError("ghostty_unavailable", "failed to load Ghostty WASM", { cause });
   }
