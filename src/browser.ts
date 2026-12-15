@@ -45,7 +45,7 @@ export type CreateGhosttyTerminalOptions = {
   parent: HTMLElement;
   runtime?: GhosttyRuntime;
   runtimeOptions?: GhosttyRuntimeOptions;
-  /** Owner after successful load when the addon exposes a non-replaceable disposer. */
+  /** Explicit owner of a successfully loaded addon. Its disposer is passed through unchanged. */
   fitAddonOwner?: "controller" | "terminal";
   terminalOptions?: Omit<ITerminalOptions, "disableStdin" | "ghostty">;
   size?: TerminalSize;
@@ -120,7 +120,7 @@ export async function createGhosttyTerminal(
     });
     const fitAddon = new runtime.FitAddon();
     controller = new BrowserTerminalController(terminal, fitAddon, readOnly, options);
-    controller.loadFitAddon(options.fitAddonOwner ?? "controller");
+    controller.loadFitAddon(options.fitAddonOwner);
     terminal.open(options.parent);
     controller.start();
     throwIfAborted(options.signal);
@@ -247,10 +247,12 @@ class BrowserTerminalController implements GhosttyTerminalController {
     this.options = options;
   }
 
-  loadFitAddon(owner: "terminal" | "controller"): void {
-    const shared = shareFitAddonDisposal(this.fitAddon);
+  loadFitAddon(owner?: "terminal" | "controller"): void {
+    if (owner === undefined) {
+      shareFitAddonDisposal(this.fitAddon);
+    }
     this.terminal.loadAddon(this.fitAddon);
-    this.ownsFitAddon = shared || owner === "controller";
+    this.ownsFitAddon = owner !== "terminal";
   }
 
   get readOnly(): boolean {

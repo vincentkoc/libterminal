@@ -83,11 +83,15 @@ async function showOutput(
 ```
 
 The renderer passes the constructed fit addon directly to `Terminal.loadAddon`.
-The controller and terminal share one disposal call when the addon has a
-replaceable disposer. For an addon whose disposer cannot be replaced,
-set `fitAddonOwner: "terminal"` on the creation options if the terminal owns
-the addon after a successful load. The default is `"controller"`. If loading
-throws, the controller still owns the addon.
+Set `fitAddonOwner: "terminal"` when an injected terminal takes ownership on
+successful load, or `"controller"` when the terminal borrows the addon.
+Either value preserves the original disposal method. If loading throws,
+the controller still attempts cleanup.
+
+Without an explicit owner the controller releases the addon and shares
+ordinary replaceable disposal methods with the terminal. Declare the owner
+when an addon defers an older cleanup callback, reenters terminal disposal
+through a retained callback, or prevents method replacement.
 
 Aborting an attached stream stops buffered output as well as future reads.
 Cancellation also stops waiting for source cleanup. Cleanup failures never replace

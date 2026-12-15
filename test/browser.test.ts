@@ -117,6 +117,42 @@ describe("createGhosttyTerminal", () => {
     },
   );
 
+  it.each(["controller", "terminal"] as const)(
+    "leaves the mutable %s owner's disposer intact",
+    async (owner) => {
+      const released = vi.fn();
+      const constructed = new WeakSet<TestGhosttyFitAddon>();
+      let captured: (() => void) | undefined;
+      class FitAddon extends TestGhosttyFitAddon {
+        dispose = released;
+        constructor() {
+          super();
+          constructed.add(this);
+        }
+      }
+      class Terminal extends TestGhosttyTerminal {
+        loadAddon(fit?: FitAddon) {
+          expect(fit && constructed.has(fit)).toBe(true);
+          expect(fit?.dispose).toBe(released);
+          captured = fit?.dispose;
+        }
+        dispose() {
+          if (owner === "terminal") {
+            captured?.();
+          }
+        }
+      }
+      const controller = await createGhosttyTerminal({
+        parent: {} as HTMLElement,
+        fitAddonOwner: owner,
+        runtime: { ghostty: {}, Terminal, FitAddon } as never,
+      });
+      controller.dispose();
+      controller.dispose();
+      expect(released).toHaveBeenCalledOnce();
+    },
+  );
+
   it("lets an owning terminal read an inherited disposer after activation", async () => {
     const early = vi.fn();
     const active = vi.fn();
