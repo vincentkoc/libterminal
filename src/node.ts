@@ -1,11 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { types } from "node:util";
 import { abortedResult, ignoreCleanupFailure } from "./abort.js";
 import { AbortWaiter } from "./attachment.js";
 import { AsyncByteQueue } from "./byte-queue.js";
-import { createStreamingTextDecoder } from "./bytes.js";
+import { byteCount, createStreamingTextDecoder } from "./bytes.js";
 import { GHOSTTY_ASSET_PATHS, type GhosttyAsset } from "./ghostty-assets.js";
 import {
   assertTerminalSize,
@@ -505,7 +507,7 @@ export async function attachLocalStdio(
         break;
       }
       const write = writeToStream(stdout, next.value);
-      pendingOutput = write.submitted ? write.completion : undefined;
+      pendingOutput = write.pending;
       if ((await waitForOperation(write.completion)) === abortedResult) {
         break;
       }
@@ -624,20 +626,62 @@ function returnStdioOutput(output: AsyncIterator<Uint8Array>, signal?: AbortSign
   }
 }
 
+const detachedBuffer = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")!;
+const writableObjectMode = Object.getOwnPropertyDescriptor(
+  Writable.prototype,
+  "writableObjectMode",
+)!;
+const writableDestroyed = Object.getOwnPropertyDescriptor(Writable.prototype, "destroyed")!;
+const writableLength = Object.getOwnPropertyDescriptor(Writable.prototype, "writableLength")!;
+
+function rejectsDetachedChunk(stream: NodeJS.WriteStream, bytes: Uint8Array): boolean {
+  if (
+    !types.isUint8Array(bytes) ||
+    byteCount(bytes) !== 0 ||
+    Object.getPrototypeOf(bytes) !== Uint8Array.prototype ||
+    Object.hasOwn(bytes, "buffer") ||
+    Object.hasOwn(bytes, "byteOffset") ||
+    Object.hasOwn(bytes, "byteLength")
+  ) {
+    return false;
+  }
+  const buffer = bytes.buffer;
+  if (!types.isArrayBuffer(buffer) || detachedBuffer.get!.call(buffer) !== true) {
+    return false;
+  }
+  try {
+    return writableObjectMode.get!.call(stream) === false;
+  } catch {
+    return false;
+  }
+}
+
 function writeToStream(stream: NodeJS.WriteStream, bytes: Uint8Array) {
-  let submitted = false;
+  let keepListener = true;
   const completion = new Promise<void>((resolve, reject) => {
-    stream.write(bytes, (error) => {
-      submitted = true;
-      if (error) {
-        reject(error);
-      } else {
-        resolve();
+    // oxlint-disable-next-line typescript/unbound-method -- Call the selected writer on its original stream.
+    const write = stream.write;
+    // Node converts this view to a Buffer before it submits a byte-mode write.
+    // Custom writers can submit the chunk and then throw.
+    const detached = write === Writable.prototype.write && rejectsDetachedChunk(stream, bytes);
+    try {
+      Reflect.apply(write, stream, [
+        bytes,
+        (error?: Error | null) => (error ? reject(error) : resolve()),
+      ]);
+    } catch (error) {
+      if (detached) {
+        try {
+          keepListener =
+            writableDestroyed.get!.call(stream) !== false || writableLength.get!.call(stream) !== 0;
+        } catch {
+          // An unknown stream state can still produce a late error.
+        }
       }
-    });
-    submitted = true;
+      throw error;
+    }
   });
-  return { submitted, completion };
+  return { pending: keepListener ? completion : undefined, completion };
 }
 
 async function findBrowserExternalAsset(distPath: string): Promise<string> {

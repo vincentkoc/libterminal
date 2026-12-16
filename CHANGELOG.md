@@ -8,7 +8,7 @@ All notable changes to `@openclaw/libterminal` will be documented in this file.
 
 - Preserve local stdio cancellation when looking up or calling the output iterator’s return method throws.
 
-- Release stdout listeners when a local stdio write throws before accepting the chunk.
+- Release stdout listeners when an open Node byte stream rejects a detached output chunk before submission. Preserve late error handling for pending writes and stream destruction.
 
 - Keep the stream constructors and attachment function local to each evaluated stream entry. The browser entry still forwards the canonical stream attachment function.
 

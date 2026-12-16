@@ -1244,45 +1244,99 @@ describe("attachLocalStdio", () => {
     expect(stdout.listenerCount("error")).toBe(0);
   });
 
-  it("keeps stdout error protection until delayed destruction closes the stream", async () => {
-    let finishDestroy!: () => void;
-    const lateError = new Error("delayed destroy failure");
-    const stdout = Object.assign(
-      new Writable({
-        destroy(error, callback) {
-          finishDestroy = () => callback(error);
-        },
-      }),
-      { columns: 80, rows: 24 },
-    ) as unknown as NodeJS.WriteStream;
-    stdout.destroy(lateError);
-    expect(stdout.destroyed).toBe(true);
-    expect(stdout.closed).toBe(false);
+  it.each(["attached", "detached"])(
+    "protects delayed stdout destruction with a %s chunk",
+    async (state) => {
+      let finishDestroy!: () => void;
+      const lateError = new Error("delayed destroy failure");
+      const stdout = Object.assign(
+        new Writable({
+          destroy(error, callback) {
+            finishDestroy = () => callback(error);
+          },
+        }),
+        { columns: 80, rows: 24 },
+      ) as unknown as NodeJS.WriteStream;
+      const bytes = new Uint8Array([1]);
+      if (state === "detached") {
+        structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+      }
+      stdout.destroy(lateError);
+      expect(stdout.destroyed).toBe(true);
+      expect(stdout.closed).toBe(false);
 
-    const output = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false as const, value: new Uint8Array([1]) }),
-        return: async () => ({ done: true as const, value: undefined }),
-      }),
-    };
-    const stdin = Object.assign(new EventEmitter(), {
-      isTTY: false,
-      readableFlowing: null,
-      pause: () => undefined,
-    }) as unknown as NodeJS.ReadStream;
+      const output = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => ({ done: false as const, value: bytes }),
+          return: async () => ({ done: true as const, value: undefined }),
+        }),
+      };
+      const stdin = Object.assign(new EventEmitter(), {
+        isTTY: false,
+        readableFlowing: null,
+        pause: () => undefined,
+      }) as unknown as NodeJS.ReadStream;
 
+      try {
+        const attached = attachLocalStdio(
+          { output, close: async () => undefined },
+          { stdin, stdout },
+        );
+        if (state === "detached") {
+          await expect(attached).rejects.toThrow(TypeError);
+        } else {
+          await expect(attached).rejects.toMatchObject({ code: "ERR_STREAM_DESTROYED" });
+        }
+        expect(stdout.listenerCount("error")).toBe(1);
+      } finally {
+        stdout.once("error", () => undefined);
+        const closed = new Promise<void>((resolve) => stdout.once("close", resolve));
+        finishDestroy();
+        await closed;
+      }
+      expect(stdout.listenerCount("error")).toBe(0);
+    },
+  );
+
+  it("protects a stdout write that is submitted before the writer throws", async () => {
+    let finishWrite!: (error?: Error | null) => void;
+    const preempted = new Error("writer threw after submission");
+    const stdout = new Writable({
+      write(_chunk, _encoding, callback) {
+        finishWrite = callback;
+      },
+    });
+    const write = stdout.write.bind(stdout);
+    Object.assign(stdout, {
+      write(chunk: Uint8Array, callback: (error?: Error | null) => void) {
+        write(chunk, callback);
+        throw preempted;
+      },
+    });
+    const stdin = new PassThrough();
+    const output = (async function* () {
+      yield new Uint8Array([1]);
+    })();
     try {
       await expect(
-        attachLocalStdio({ output, close: async () => undefined }, { stdin, stdout }),
-      ).rejects.toMatchObject({ code: "ERR_STREAM_DESTROYED" });
+        attachLocalStdio(
+          { output, close: async () => undefined },
+          {
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            stdout: stdout as unknown as NodeJS.WriteStream,
+          },
+        ),
+      ).rejects.toBe(preempted);
       expect(stdout.listenerCount("error")).toBe(1);
     } finally {
       stdout.once("error", () => undefined);
       const closed = new Promise<void>((resolve) => stdout.once("close", resolve));
-      finishDestroy();
+      finishWrite(new Error("late write failure"));
       await closed;
+      stdin.destroy();
     }
     expect(stdout.listenerCount("error")).toBe(0);
+    expect(stdout.listenerCount("close")).toBe(0);
   });
 
   it("drops stdout listeners when a pending write fails on an already-closed stream", async () => {
