@@ -1140,6 +1140,27 @@ describe("attachLocalStdio", () => {
     expect(returned).toBe(true);
   });
 
+  it("releases stdout listeners when write rejects a detached chunk synchronously", async () => {
+    const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+    const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+    const bytes = new Uint8Array([1]);
+    structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+    const output = (async function* () {
+      yield bytes;
+    })();
+
+    try {
+      await expect(
+        attachLocalStdio({ output, close: async () => undefined }, { stdin, stdout }),
+      ).rejects.toThrow(TypeError);
+      expect(stdout.listenerCount("error")).toBe(0);
+      expect(stdout.listenerCount("close")).toBe(0);
+    } finally {
+      stdin.destroy();
+      stdout.destroy();
+    }
+  });
+
   it("keeps the stdout error listener while a failed attach still has a write pending", async () => {
     let writeCallback: ((error?: Error | null) => void) | undefined;
     let markWritePending!: () => void;

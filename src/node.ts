@@ -504,8 +504,9 @@ export async function attachLocalStdio(
       if (isInterrupted()) {
         break;
       }
-      pendingOutput = writeToStream(stdout, next.value);
-      if ((await waitForOperation(pendingOutput)) === abortedResult) {
+      const write = writeToStream(stdout, next.value);
+      pendingOutput = write.submitted ? write.completion : undefined;
+      if ((await waitForOperation(write.completion)) === abortedResult) {
         break;
       }
       pendingOutput = undefined;
@@ -612,16 +613,20 @@ function terminalSize(stdout: NodeJS.WriteStream): TerminalSize {
   });
 }
 
-function writeToStream(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<void> {
-  return new Promise((resolve, reject) => {
+function writeToStream(stream: NodeJS.WriteStream, bytes: Uint8Array) {
+  let submitted = false;
+  const completion = new Promise<void>((resolve, reject) => {
     stream.write(bytes, (error) => {
+      submitted = true;
       if (error) {
         reject(error);
       } else {
         resolve();
       }
     });
+    submitted = true;
   });
+  return { submitted, completion };
 }
 
 async function findBrowserExternalAsset(distPath: string): Promise<string> {
